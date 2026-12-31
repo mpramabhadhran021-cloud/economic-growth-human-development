@@ -186,14 +186,16 @@ def load_wb_series(filename, value_name):
     return df
 
 
-def load_poverty():
-    """Load one explicitly selected welfare concept per country-year.
+PIP_WELFARE_TYPE = "consumption"
 
-    PIP can report both income- and consumption-based welfare for the same
-    country-year. Mixing these rows creates duplicate keys and combines
-    non-equivalent survey concepts. Select the modal welfare_type within each
-    country (ties resolved deterministically), retain that choice for audit,
-    and fail if country-year keys are still duplicated.
+
+def load_poverty():
+    """Load national poverty observations using one globally consistent welfare concept.
+
+    PIP may report both income- and consumption-based welfare. These are not
+    interchangeable. This analysis selects consumption-based observations
+    only; countries without that concept are excluded rather than silently
+    mixing welfare definitions. The selected concept is retained downstream.
     """
     df = pd.read_csv(RAW / "poverty_worldbank_pip.csv", encoding="utf-8-sig")
     required = {"reporting_level", "welfare_type", "country", "year",
@@ -202,25 +204,11 @@ def load_poverty():
     if missing:
         raise ValueError(f"PIP file is missing required columns: {sorted(missing)}")
 
-    df = df.loc[df["reporting_level"].eq("national")].copy()
-    df = df.dropna(subset=["welfare_type", "headcount_ratio_international_povline"])
-    df["welfare_type"] = df["welfare_type"].astype(str).str.strip().str.lower()
-
-    # Choose one welfare definition consistently within each country.
-    preferred = (
-        df.groupby(["country", "welfare_type"]).size().rename("n").reset_index()
-          .sort_values(["country", "n", "welfare_type"],
-                       ascending=[True, False, True])
-          .drop_duplicates("country")
-          .set_index("country")["welfare_type"]
-    )
-    df = df.loc[df.apply(
-        lambda row: row["welfare_type"] == preferred.get(row["country"]), axis=1
-    )].copy()
-
-    df = df[["country", "year", "welfare_type",
-             "headcount_ratio_international_povline"]].rename(
-        columns={"headcount_ratio_international_povline": "poverty_headcount_ratio"})
+    df = df.loc[
+        df["reporting_level"].astype(str).str.lower().eq("national")
+        & df["welfare_type"].astype(str).str.lower().eq(PIP_WELFARE_TYPE)
+    ].copy()
+    df = df.dropna(subset=["headcount_ratio_international_povline"])
     df["year"] = pd.to_numeric(df["year"], errors="raise").astype(int)
 
     name_to_iso3 = build_name_to_iso3()
@@ -232,14 +220,18 @@ def load_poverty():
 
     duplicated = df.duplicated(["country_code", "year"], keep=False)
     if duplicated.any():
-        examples = df.loc[duplicated, ["country", "country_code", "year", "welfare_type"]].head(10)
+        examples = df.loc[duplicated, ["country", "country_code", "year"]].head(10)
         raise ValueError(
-            "PIP still has duplicate country-year rows after welfare selection. "
-            "Inspect PPP version / survey metadata before proceeding:\\n"
+            "PIP has duplicate country-year rows after selecting one welfare type. "
+            "Inspect PPP-version / survey metadata before proceeding:\\n"
             + examples.to_string(index=False)
         )
-    return df[["country_code", "year", "poverty_headcount_ratio", "welfare_type"]]
 
+    df["welfare_type_selected"] = PIP_WELFARE_TYPE
+    print(f"[Poverty] Using {PIP_WELFARE_TYPE}-based welfare only; "
+          f"{df['country_code'].nunique()} countries retained.")
+    return df[["country_code", "year", "poverty_headcount_ratio",
+               "welfare_type_selected"]]
 
 def load_region_metadata():
     rows = []
@@ -363,7 +355,7 @@ def main():
     panel = nearest_merge(panel, gini, "gini_index", tol=5)
     panel = nearest_merge(
         panel, poverty, "poverty_headcount_ratio", tol=5,
-        metadata_cols=("welfare_type",)
+        metadata_cols=("welfare_type_selected",)
     )
 
     # Life expectancy / schooling series are exact-year annual series, but the
@@ -380,7 +372,7 @@ def main():
                  "gdp_current_usd", "population", "gdp_per_capita_usd",
                  "gini_index", "gini_index_source_year",
                  "poverty_headcount_ratio", "poverty_headcount_ratio_source_year",
-                 "poverty_headcount_ratio_welfare_type",
+                 "poverty_headcount_ratio_welfare_type_selected",
                  "life_expectancy", "expected_years_schooling", "mean_years_schooling",
                  "un_region", "un_subregion"]
     panel = panel[col_order]
