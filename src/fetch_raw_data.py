@@ -1,8 +1,8 @@
 """
-Downloads all raw data files used by this project from their canonical URLs.
+Downloads raw data files from canonical, commit-pinned source URLs where the source repository is accessible.
 
 Run this before src/data_processing.py to regenerate data/raw/ from scratch.
-See data/raw/SOURCES.md for full provenance and why these particular URLs
+See data/raw/SOURCES.md for full provenance, pinned revisions, and why these particular URLs
 (official-data mirrors) are used instead of the UNDP/UN/World Bank sites
 directly.
 """
@@ -15,16 +15,16 @@ RAW = Path(__file__).resolve().parents[1] / "data" / "raw"
 
 FILES = {
     "HDR23-24_HDI_Trends.xlsx":
-        "https://raw.githubusercontent.com/openwashdata/worldhdi/main/data-raw/"
+        "https://raw.githubusercontent.com/openwashdata/worldhdi/ae163de5fe4dcc61a956c89a8f6b416ae20316c7/data-raw/"
         "HDR23-24_Statistical_Annex_HDI_Trends_Table.xlsx",
     "gdp_worldbank.csv":
-        "https://raw.githubusercontent.com/datasets/gdp/main/data/gdp.csv",
+        "https://raw.githubusercontent.com/datasets/gdp/079bcf960f830accb133890ee90b33f6e9dba49f/data/gdp.csv",
     "gini_worldbank.csv":
-        "https://raw.githubusercontent.com/datasets/gini-index/main/data/gini-index.csv",
+        "https://raw.githubusercontent.com/datasets/gini-index/105b4960b3214dfe2b7d09419969564b9a50ac4c/data/gini-index.csv",
     "population_worldbank.csv":
-        "https://raw.githubusercontent.com/datasets/population/main/data/population.csv",
+        "https://raw.githubusercontent.com/datasets/population/13c7dcdece37ddbdbe4272c92a9b16d237ce1c34/data/population.csv",
     "country_codes.csv":
-        "https://raw.githubusercontent.com/datasets/country-codes/master/data/country-codes.csv",
+        "https://raw.githubusercontent.com/datasets/country-codes/bd4cd96cf4401ac5e3afe64f0b16d6b9e4c15b96/data/country-codes.csv",
     "poverty_worldbank_pip.csv":
         "https://raw.githubusercontent.com/owid/poverty-data/main/datasets/pip_dataset.csv",
     "owid_dimensions/life_expectancy.csv":
