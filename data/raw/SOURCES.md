@@ -6,7 +6,7 @@ note at the end of this file for why mirrors were used over the primary
 UNDP/UN/World Bank endpoints in this build). No Kaggle datasets or unsourced
 scrapes are used.
 
-Retrieval date for all files below: **2026-08-12**.
+Retrieval date recorded in the original project: **2026-08-12**. Source mirrors are now pinned to immutable Git commit identifiers in src/fetch_raw_data.py; the script records SHA-256 checksums after retrieval.
 
 ## HDI — `HDR23-24_HDI_Trends.xlsx`
 - **Primary source**: UNDP Human Development Report Office, *Human Development
@@ -108,3 +108,10 @@ API or UNDP HDR data center using the same indicator codes noted throughout
 this file — the merge/cleaning logic in `src/data_processing.py` is written
 against the column names, not the retrieval method, so it would not need to
 change.
+
+
+## Reproducibility and source-version policy
+
+The World HDI, GDP, Gini, population, country-code and archived OWID dimension inputs are downloaded from immutable commit URLs recorded in src/fetch_raw_data.py. The PIP CSV is treated as a frozen input because its former mirror cannot currently be resolved reliably. Every successful fetch run records SHA-256 checksums and exact source URLs in data/raw/SHA256SUMS.json. If the PIP snapshot is absent, the script fails explicitly rather than silently substituting another vintage.
+
+The poverty pipeline uses national consumption-based observations only. Income- and consumption-based welfare measures are not interchangeable. Within a country-year, it selects the latest PPP vintage, then prefers a comparable survey, then the latest survey year. Unresolved ties raise an error. Country-years without consumption-based observations remain missing; income-based observations are not substituted.

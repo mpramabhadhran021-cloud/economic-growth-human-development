@@ -182,27 +182,63 @@ def load_wb_series(filename, value_name):
     df = pd.read_csv(RAW / filename, encoding="utf-8-sig")
     df = df.rename(columns={"Country Name": "country_wb", "Country Code": "country_code",
                              "Year": "year", "Value": value_name})
-    df = df[["country_code", "year", value_name]].dropna(subset=[value_name])
+    df = df[["country_code", "year", value_name]].dropna(subset=[value_name]).copy()
+    df["year"] = pd.to_numeric(df["year"], errors="coerce")
+    df = df.dropna(subset=["year"])
+    df["year"] = df["year"].astype(int)
+    if df.duplicated(["country_code", "year"]).any():
+        raise ValueError(f"{filename} contains duplicate country-year observations.")
     return df
+
+
+def select_pip_observations(df):
+    """Select comparable national consumption observations deterministically.
+
+    Income and consumption welfare measures are not interchangeable. This
+    project uses consumption only; it does not substitute income data when
+    consumption observations are unavailable. Within each country-year,
+    prefer the latest PPP vintage, comparable survey flag, then latest survey
+    year. Remaining ties are errors rather than arbitrary row-order choices.
+    """
+    required = {"country", "year", "reporting_level", "welfare_type",
+                "headcount_ratio_international_povline"}
+    missing = required.difference(df.columns)
+    if missing:
+        raise ValueError(f"PIP data missing columns: {sorted(missing)}")
+    out = df.loc[df["reporting_level"].astype(str).str.lower().eq("national")].copy()
+    out["year"] = pd.to_numeric(out["year"], errors="coerce")
+    out["poverty_headcount_ratio"] = pd.to_numeric(out["headcount_ratio_international_povline"], errors="coerce")
+    out = out.dropna(subset=["country", "year", "poverty_headcount_ratio"])
+    out = out.loc[out["welfare_type"].astype(str).str.strip().str.lower().eq("consumption")].copy()
+    if out.empty:
+        raise ValueError("No national consumption-based PIP observations remain.")
+    out["year"] = out["year"].astype(int)
+    out["_ppp"] = pd.to_numeric(out["ppp_version"], errors="coerce") if "ppp_version" in out.columns else float("-inf")
+    out["_comparable"] = pd.to_numeric(out["survey_comparability"], errors="coerce") if "survey_comparability" in out.columns else 0
+    out["_survey_year"] = pd.to_numeric(out["survey_year"], errors="coerce") if "survey_year" in out.columns else out["year"]
+    out = out.sort_values(["country", "year", "_ppp", "_comparable", "_survey_year"],
+                          ascending=[True, True, False, False, False], kind="mergesort")
+    top = out.drop_duplicates(["country", "year"], keep="first")
+    top_keys = top[["country", "year", "_ppp", "_comparable", "_survey_year"]]
+    tied = out.merge(top_keys, on=["country", "year", "_ppp", "_comparable", "_survey_year"], how="inner")
+    if tied.duplicated(["country", "year"]).any():
+        raise ValueError("PIP has unresolved duplicate country-year records after selection hierarchy.")
+    return top[["country", "year", "poverty_headcount_ratio"]].copy()
 
 
 def load_poverty():
     df = pd.read_csv(RAW / "poverty_worldbank_pip.csv", encoding="utf-8-sig")
-    # Keep national-level headcount ratio at the international poverty line, one row
-    # per country-year (this file has multiple reporting_level/welfare_type rows).
-    df = df[(df["reporting_level"].isin(["national"])) ]
-    df = df[["country", "year", "headcount_ratio_international_povline"]].rename(
-        columns={"headcount_ratio_international_povline": "poverty_headcount_ratio"})
-    df["year"] = df["year"].astype(int)
-    df = df.dropna(subset=["poverty_headcount_ratio"])
-    # attach iso3 via name lookup (PIP uses World Bank country names, close to country_codes)
+    df = select_pip_observations(df)
     name_to_iso3 = build_name_to_iso3()
     df["country_code"] = df["country"].map(lambda n: name_to_iso3.get(_norm(n)))
     unmatched = sorted(df.loc[df["country_code"].isna(), "country"].unique())
     if unmatched:
         print(f"[Poverty] {len(unmatched)} PIP entities could not be matched to ISO3: {unmatched}")
     df = df.dropna(subset=["country_code"])
-    return df[["country_code", "year", "poverty_headcount_ratio"]]
+    out = df[["country_code", "year", "poverty_headcount_ratio"]].copy()
+    if out.duplicated(["country_code", "year"]).any():
+        raise ValueError("PIP selection did not produce unique ISO3 country-year observations.")
+    return out
 
 
 def load_region_metadata():
@@ -306,7 +342,9 @@ def main():
             if cc in other_by_country:
                 cand = other_by_country[cc]
                 cand = cand.assign(diff=(cand["year"] - yr).abs())
-                cand = cand[cand["diff"] <= tol].sort_values("diff")
+                cand = cand[cand["diff"] <= tol].sort_values(
+                    ["diff", "year"], ascending=[True, True], kind="mergesort"
+                )
                 if len(cand):
                     val = cand.iloc[0][value_col]
                     val_year = int(cand.iloc[0]["year"])
@@ -331,6 +369,9 @@ def main():
     panel = panel.merge(mean_school, on=["country_code", "year"], how="left")
 
     panel = panel.merge(region, on="country_code", how="left")
+
+    if panel.duplicated(["country_code", "year"]).any():
+        raise ValueError("Final analytical panel has duplicate ISO3 country-year rows.")
 
     col_order = ["country", "country_code", "year", "hdi", "hdi_rank_2022",
                  "gdp_current_usd", "population", "gdp_per_capita_usd",
