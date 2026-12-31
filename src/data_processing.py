@@ -187,22 +187,58 @@ def load_wb_series(filename, value_name):
 
 
 def load_poverty():
+    """Load one explicitly selected welfare concept per country-year.
+
+    PIP can report both income- and consumption-based welfare for the same
+    country-year. Mixing these rows creates duplicate keys and combines
+    non-equivalent survey concepts. Select the modal welfare_type within each
+    country (ties resolved deterministically), retain that choice for audit,
+    and fail if country-year keys are still duplicated.
+    """
     df = pd.read_csv(RAW / "poverty_worldbank_pip.csv", encoding="utf-8-sig")
-    # Keep national-level headcount ratio at the international poverty line, one row
-    # per country-year (this file has multiple reporting_level/welfare_type rows).
-    df = df[(df["reporting_level"].isin(["national"])) ]
-    df = df[["country", "year", "headcount_ratio_international_povline"]].rename(
+    required = {"reporting_level", "welfare_type", "country", "year",
+                "headcount_ratio_international_povline"}
+    missing = required.difference(df.columns)
+    if missing:
+        raise ValueError(f"PIP file is missing required columns: {sorted(missing)}")
+
+    df = df.loc[df["reporting_level"].eq("national")].copy()
+    df = df.dropna(subset=["welfare_type", "headcount_ratio_international_povline"])
+    df["welfare_type"] = df["welfare_type"].astype(str).str.strip().str.lower()
+
+    # Choose one welfare definition consistently within each country.
+    preferred = (
+        df.groupby(["country", "welfare_type"]).size().rename("n").reset_index()
+          .sort_values(["country", "n", "welfare_type"],
+                       ascending=[True, False, True])
+          .drop_duplicates("country")
+          .set_index("country")["welfare_type"]
+    )
+    df = df.loc[df.apply(
+        lambda row: row["welfare_type"] == preferred.get(row["country"]), axis=1
+    )].copy()
+
+    df = df[["country", "year", "welfare_type",
+             "headcount_ratio_international_povline"]].rename(
         columns={"headcount_ratio_international_povline": "poverty_headcount_ratio"})
-    df["year"] = df["year"].astype(int)
-    df = df.dropna(subset=["poverty_headcount_ratio"])
-    # attach iso3 via name lookup (PIP uses World Bank country names, close to country_codes)
+    df["year"] = pd.to_numeric(df["year"], errors="raise").astype(int)
+
     name_to_iso3 = build_name_to_iso3()
     df["country_code"] = df["country"].map(lambda n: name_to_iso3.get(_norm(n)))
     unmatched = sorted(df.loc[df["country_code"].isna(), "country"].unique())
     if unmatched:
         print(f"[Poverty] {len(unmatched)} PIP entities could not be matched to ISO3: {unmatched}")
     df = df.dropna(subset=["country_code"])
-    return df[["country_code", "year", "poverty_headcount_ratio"]]
+
+    duplicated = df.duplicated(["country_code", "year"], keep=False)
+    if duplicated.any():
+        examples = df.loc[duplicated, ["country", "country_code", "year", "welfare_type"]].head(10)
+        raise ValueError(
+            "PIP still has duplicate country-year rows after welfare selection. "
+            "Inspect PPP version / survey metadata before proceeding:\\n"
+            + examples.to_string(index=False)
+        )
+    return df[["country_code", "year", "poverty_headcount_ratio", "welfare_type"]]
 
 
 def load_region_metadata():
