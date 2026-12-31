@@ -333,30 +333,38 @@ def main():
     # flag the linkage. This is documented explicitly, not silently interpolated.
     panel = panel.sort_values(["country_code", "year"])
 
-    def nearest_merge(base, other, value_col, tol=2):
+    def nearest_merge(base, other, value_col, tol=2, metadata_cols=()):
         out = []
         other_by_country = {k: v.sort_values("year") for k, v in other.groupby("country_code")}
         for _, row in base.iterrows():
             cc, yr = row["country_code"], row["year"]
             val, val_year = None, None
+            metadata = {col: None for col in metadata_cols}
             if cc in other_by_country:
                 cand = other_by_country[cc]
                 cand = cand.assign(diff=(cand["year"] - yr).abs())
                 cand = cand[cand["diff"] <= tol].sort_values("diff")
                 if len(cand):
-                    val = cand.iloc[0][value_col]
-                    val_year = int(cand.iloc[0]["year"])
-            out.append((val, val_year))
+                    selected = cand.iloc[0]
+                    val = selected[value_col]
+                    val_year = int(selected["year"])
+                    metadata = {col: selected[col] for col in metadata_cols}
+            out.append((val, val_year, metadata))
         base = base.copy()
         base[value_col] = [o[0] for o in out]
         base[value_col + "_source_year"] = [o[1] for o in out]
+        for col in metadata_cols:
+            base[value_col + "_" + col] = [o[2][col] for o in out]
         return base
 
     # Gini and poverty surveys are infrequent (some countries go 5-10 years between
     # surveys), so a wider window is used than for GDP/population. The exact
     # source year of the matched observation is retained for transparency.
     panel = nearest_merge(panel, gini, "gini_index", tol=5)
-    panel = nearest_merge(panel, poverty, "poverty_headcount_ratio", tol=5)
+    panel = nearest_merge(
+        panel, poverty, "poverty_headcount_ratio", tol=5,
+        metadata_cols=("welfare_type",)
+    )
 
     # Life expectancy / schooling series are exact-year annual series, but the
     # underlying source archives stop in 2013 (life expectancy) and 2017
@@ -372,6 +380,7 @@ def main():
                  "gdp_current_usd", "population", "gdp_per_capita_usd",
                  "gini_index", "gini_index_source_year",
                  "poverty_headcount_ratio", "poverty_headcount_ratio_source_year",
+                 "poverty_headcount_ratio_welfare_type",
                  "life_expectancy", "expected_years_schooling", "mean_years_schooling",
                  "un_region", "un_subregion"]
     panel = panel[col_order]
